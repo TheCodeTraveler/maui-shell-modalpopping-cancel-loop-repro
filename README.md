@@ -14,7 +14,7 @@ The scenario defaults to `pop`. A leg exits 0 when it matches its expectation. T
 
 ## Observed vs expected
 
-- Observed (`bug`, `pop` and `goto-dotdot`): the handler cancels the first 100 events, yet one pop request raises `ModalPopping` 101 times. The pop only succeeds once the handler stops canceling. (`hang`): the handler always cancels. `PopModalAsync` is called on a dedicated background thread and has not returned after 3 s (`callReturned=False`), while `ModalPopping` fires tens of millions of times in those 3 s.
+- Observed (`bug`, `pop` and `goto-dotdot`): the handler cancels the first 100 events, yet one pop request raises `ModalPopping` 101 times. The pop only succeeds once the handler stops canceling. (`hang`): the handler always cancels. `PopModalAsync` is called on a dedicated background thread and has not returned after 3 s (`callReturned=False`), while `ModalPopping` fires millions of times in those 3 s (14,036,337 in CI).
 - Expected: one `ModalPopping` event, the cancel is honored and the modal stays (`modalPopping=1 modal=1`), as in the control leg.
 
 ## Versions
@@ -38,7 +38,7 @@ There is no fix leg: the loop is inside `ShellSection` internals, which user cod
 
 Each leg writes `results/results-<scenario>-<leg>.json` and a `REPRO-RESULT` marker line. CI fails a leg if the marker or JSON is missing, and the workflow is green only when every bug leg shows the bug and every control and workaround leg is clean.
 
-CI: (run link added after the first run)
+CI: https://github.com/TheCodeTraveler/maui-shell-modalpopping-cancel-loop-repro/actions/runs/47254317334 (green = bug jobs show the loop; control and workaround jobs are clean)
 
 Upstream issue: (to be filed)
 
