@@ -1,0 +1,85 @@
+name: repro
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repro:
+    name: ${{ matrix.scenario }} / ${{ matrix.leg }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [pop, goto-dotdot, hang]
+        leg: [bug, control]
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Setup show .NET info
+        run: dotnet --info
+
+      - name: Restore packages
+        run: dotnet restore ShellModalPoppingLoop.csproj
+
+      - name: Build the console app
+        run: dotnet build ShellModalPoppingLoop.csproj -c Release --no-restore
+
+      - name: Run ${{ matrix.scenario }} / ${{ matrix.leg }}
+        timeout-minutes: 5
+        run: |
+          mkdir -p results
+          set +e
+          dotnet run -c Release --no-build -- ${{ matrix.leg }} ${{ matrix.scenario }} 2>&1 | tee results/run-${{ matrix.scenario }}-${{ matrix.leg }}.log
+          echo "exit=${PIPESTATUS[0]}" | tee -a results/run-${{ matrix.scenario }}-${{ matrix.leg }}.log
+
+      - name: Assert ${{ matrix.scenario }} / ${{ matrix.leg }} matches expectation
+        if: ${{ !cancelled() }}
+        run: |
+          log=results/run-${{ matrix.scenario }}-${{ matrix.leg }}.log
+          json=results/results-${{ matrix.scenario }}-${{ matrix.leg }}.json
+          fail() { echo "| ${{ matrix.scenario }} / ${{ matrix.leg }} | FAIL: $1 |" >> "$GITHUB_STEP_SUMMARY"; echo "$1"; exit 1; }
+          grep -q '^REPRO-RESULT scenario=${{ matrix.scenario }} leg=${{ matrix.leg }} ' "$log" || fail "marker line missing: the app did not run or crashed"
+          test -s "$json" || fail "results json missing"
+          grep -q '^exit=0$' "$log" || fail "leg did not meet its expectation"
+          expected=$(python3 -c "import json;print(json.load(open('$json'))['expected'])")
+          observed=$(python3 -c "import json;print(json.load(open('$json'))['observed'])")
+          {
+            echo "### ${{ matrix.scenario }} / ${{ matrix.leg }}"
+            echo "| Expected | Observed | Result |"
+            echo "|---|---|---|"
+            echo "| $expected | $observed | pass |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: results-${{ matrix.scenario }}-${{ matrix.leg }}
+          path: results/
+          if-no-files-found: error
+
+  summary:
+    name: Assert every leg passed
+    needs: repro
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert all bug legs showed the bug and all control legs were clean
+        run: |
+          if [ "${{ needs.repro.result }}" = "success" ]; then
+            echo "### Result: GREEN - every bug leg showed the bug and every control leg was clean" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Result: RED - a leg did not match its expectation" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
