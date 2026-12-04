@@ -40,7 +40,7 @@ Each leg writes `results/results-<scenario>-<leg>.json` and a `REPRO-RESULT` mar
 
 CI: https://github.com/TheCodeTraveler/maui-shell-modalpopping-cancel-loop-repro/actions/runs/47254317334 (green = bug jobs show the loop; control and workaround jobs are clean)
 
-Upstream issue: (to be filed)
+Upstream issue: https://github.com/dotnet/maui/issues/41235
 
 ## Root cause and recommended fix
 
