@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         scenario: [pop, goto-dotdot, hang]
-        leg: [bug, control]
+        leg: [bug, control, workaround]
     steps:
       - name: Setup repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,7 +26,7 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Setup show .NET info
+      - name: Setup: print .NET info
         run: dotnet --info
 
       - name: Restore packages
@@ -48,9 +48,10 @@ jobs:
         run: |
           log=results/run-${{ matrix.scenario }}-${{ matrix.leg }}.log
           json=results/results-${{ matrix.scenario }}-${{ matrix.leg }}.json
-          fail() { echo "| ${{ matrix.scenario }} / ${{ matrix.leg }} | FAIL: $1 |" >> "$GITHUB_STEP_SUMMARY"; echo "$1"; exit 1; }
+          fail() { printf '### ${{ matrix.scenario }} / ${{ matrix.leg }}\nFAIL: %s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; echo "$1"; exit 1; }
           grep -q '^REPRO-RESULT scenario=${{ matrix.scenario }} leg=${{ matrix.leg }} ' "$log" || fail "marker line missing: the app did not run or crashed"
           test -s "$json" || fail "results json missing"
+          grep -q '^REPRO-RESULT scenario=${{ matrix.scenario }} leg=${{ matrix.leg }} passed=True ' "$log" || fail "leg did not meet its expectation (passed is not True)"
           grep -q '^exit=0$' "$log" || fail "leg did not meet its expectation"
           expected=$(python3 -c "import json;print(json.load(open('$json'))['expected'])")
           observed=$(python3 -c "import json;print(json.load(open('$json'))['observed'])")
@@ -75,10 +76,10 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Assert all bug legs showed the bug and all control legs were clean
+      - name: Assert bug legs showed the bug, control and workaround legs were clean
         run: |
           if [ "${{ needs.repro.result }}" = "success" ]; then
-            echo "### Result: GREEN - every bug leg showed the bug and every control leg was clean" >> "$GITHUB_STEP_SUMMARY"
+            echo "### Result: GREEN - bug shown, control and workaround clean" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "### Result: RED - a leg did not match its expectation" >> "$GITHUB_STEP_SUMMARY"
             exit 1

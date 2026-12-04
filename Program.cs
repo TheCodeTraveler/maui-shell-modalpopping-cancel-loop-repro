@@ -9,9 +9,9 @@ const int hangDetectionMinimumEvents = 10_000;
 
 var leg = args.Length > 0 ? args[0] : "bug";
 var scenario = args.Length > 1 ? args[1] : "pop";
-if (leg is not ("bug" or "control") || scenario is not ("pop" or "goto-dotdot" or "hang"))
+if (leg is not ("bug" or "control" or "workaround") || scenario is not ("pop" or "goto-dotdot" or "hang"))
 {
-	Console.Error.WriteLine("usage: dotnet run -- [bug|control] [pop|goto-dotdot|hang]");
+	Console.Error.WriteLine("usage: dotnet run -- [bug|control|workaround] [pop|goto-dotdot|hang]");
 	return 2;
 }
 
@@ -24,7 +24,7 @@ app.ShellToShow = shell;
 var window = (Window)((IApplication)app).CreateWindow(null);
 ((IWindow)window).Activated();
 
-if (leg is "bug")
+if (leg is "bug" or "workaround")
 {
 	await shell.Navigation.PushAsync(new ContentPage());
 }
@@ -35,8 +35,19 @@ var stopCanceling = false;
 window.ModalPopping += (_, e) =>
 {
 	var count = Interlocked.Increment(ref modalPoppingCount);
-	e.Cancel = !stopCanceling && (scenario is "hang" || count <= cancelCountBeforeAllowing);
+	e.Cancel = !Volatile.Read(ref stopCanceling) && (scenario is "hang" || count <= cancelCountBeforeAllowing);
 };
+
+if (leg is "workaround")
+{
+	shell.Navigating += (_, e) =>
+	{
+		if (e.CanCancel)
+		{
+			e.Cancel();
+		}
+	};
+}
 
 string observed;
 bool passed;
@@ -44,37 +55,59 @@ string expected;
 
 if (scenario is "hang")
 {
-	var popTask = Task.Run(PopAsync);
+	var callReturned = false;
+	var popTaskSource = new TaskCompletionSource<Task>();
+	var callerThread = new Thread(() =>
+	{
+		var popTask = PopAsync();
+		Volatile.Write(ref callReturned, true);
+		popTaskSource.SetResult(popTask);
+	})
+	{ IsBackground = true };
+	callerThread.Start();
+
 	var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-	while (!popTask.IsCompleted && stopwatch.ElapsedMilliseconds < hangDetectionMilliseconds)
+	while (!Volatile.Read(ref callReturned) && stopwatch.ElapsedMilliseconds < hangDetectionMilliseconds)
 	{
 		await Task.Delay(100);
 	}
 
-	var stalled = !popTask.IsCompleted;
-	var eventsWhileStalled = Volatile.Read(ref modalPoppingCount);
-	stopCanceling = true;
-	await popTask.WaitAsync(TimeSpan.FromSeconds(30));
+	var didCallReturn = Volatile.Read(ref callReturned);
+	var eventsWhileWaiting = Volatile.Read(ref modalPoppingCount);
+	Volatile.Write(ref stopCanceling, true);
+	await popTaskSource.Task.Unwrap().WaitAsync(TimeSpan.FromSeconds(30));
 
-	observed = $"stalled={stalled} modalPoppingAfter{hangDetectionMilliseconds}ms={eventsWhileStalled} modal={shell.Navigation.ModalStack.Count}";
-	expected = leg is "bug"
-		? $"PopModalAsync never returns while the handler cancels: stalled=True and more than {hangDetectionMinimumEvents} ModalPopping events"
-		: "PopModalAsync returns after one canceled ModalPopping: stalled=False modalPopping=1 modal=1";
-	passed = leg is "bug"
-		? stalled && eventsWhileStalled > hangDetectionMinimumEvents
-		: !stalled && eventsWhileStalled == 1 && shell.Navigation.ModalStack.Count == 1;
+	observed = $"callReturned={didCallReturn} modalPoppingAfter{hangDetectionMilliseconds}ms={eventsWhileWaiting} modal={shell.Navigation.ModalStack.Count}";
+	expected = leg switch
+	{
+		"bug" => $"the PopModalAsync call never returns to its caller while the handler cancels: callReturned=False and more than {hangDetectionMinimumEvents} ModalPopping events",
+		"control" => "the call returns after one canceled ModalPopping: callReturned=True modalPopping=1 modal=1",
+		_ => "canceling in Shell.Navigating instead: the call returns, ModalPopping never fires: callReturned=True modalPopping=0 modal=1",
+	};
+	passed = leg switch
+	{
+		"bug" => !didCallReturn && eventsWhileWaiting > hangDetectionMinimumEvents,
+		"control" => didCallReturn && eventsWhileWaiting == 1 && shell.Navigation.ModalStack.Count == 1,
+		_ => didCallReturn && eventsWhileWaiting == 0 && shell.Navigation.ModalStack.Count == 1,
+	};
 }
 else
 {
 	await PopAsync();
 	var stackAfter = shell.Navigation.ModalStack.Count;
 	observed = $"modalPopping={modalPoppingCount} modal={stackAfter}";
-	expected = leg is "bug"
-		? $"one pop request raises ModalPopping {cancelCountBeforeAllowing + 1} times (retried until the handler stops canceling), then pops: modalPopping={cancelCountBeforeAllowing + 1} modal=0"
-		: "one pop request raises ModalPopping once and the cancel is honored: modalPopping=1 modal=1";
-	passed = leg is "bug"
-		? modalPoppingCount == cancelCountBeforeAllowing + 1 && stackAfter == 0
-		: modalPoppingCount == 1 && stackAfter == 1;
+	expected = leg switch
+	{
+		"bug" => $"one pop request raises ModalPopping {cancelCountBeforeAllowing + 1} times (retried until the handler stops canceling), then pops: modalPopping={cancelCountBeforeAllowing + 1} modal=0",
+		"control" => "one pop request raises ModalPopping once and the cancel is honored: modalPopping=1 modal=1",
+		_ => "canceling in Shell.Navigating instead: the call returns and ModalPopping never fires: modalPopping=0 modal=1",
+	};
+	passed = leg switch
+	{
+		"bug" => modalPoppingCount == cancelCountBeforeAllowing + 1 && stackAfter == 0,
+		"control" => modalPoppingCount == 1 && stackAfter == 1,
+		_ => modalPoppingCount == 0 && stackAfter == 1,
+	};
 }
 
 Directory.CreateDirectory("results");
@@ -96,6 +129,7 @@ sealed class ShellApp : Application
 	protected override Window CreateWindow(IActivationState? activationState) => new(ShellToShow!);
 }
 
+// A console app has no UI thread, and Controls needs a dispatcher to create the Window.
 sealed class InlineDispatcherProvider : IDispatcherProvider
 {
 	readonly InlineDispatcher dispatcher = new();
