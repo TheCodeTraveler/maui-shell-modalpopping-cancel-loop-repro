@@ -21,7 +21,7 @@ The scenario defaults to `pop`. A leg exits 0 when it matches its expectation. T
 
 - .NET SDK 11.0.100 (`global.json`), `net11.0`
 - Microsoft.Maui.Controls 11.0.10
-- `ShellSection.cs` is unchanged on main (`90d22f82`), so the loop is still there.
+- The loop is still on main (`67775c7e`): [ShellSection.cs#L464-L490](https://github.com/dotnet/maui/blob/67775c7e04193b7f14d2e6ef92a1b7527635e0bf/src/Controls/src/Core/Shell/ShellSection.cs#L464-L490).
 - Public APIs only; a console app with an inline dispatcher, no workload and no device.
 
 ## Legs
@@ -47,4 +47,4 @@ Upstream issue: (to be filed)
 - `Navigation.PopModalAsync` and `GoToAsync("..")` enter [`ShellNavigationManager`](https://github.com/dotnet/maui/blob/5e4acac29f253a7e969c2bf0f6479eb110783be2/src/Controls/src/Core/Shell/ShellNavigationManager.cs#L173-L180) and reach `ShellSection.PrepareCurrentStackForBeingReplaced`, whose [`while (navStack.Count > popCount && Navigation.ModalStack.Count > 0)` loop](https://github.com/dotnet/maui/blob/5e4acac29f253a7e969c2bf0f6479eb110783be2/src/Controls/src/Core/Shell/ShellSection.cs#L440-L466) calls `PopModalAsync` and rebuilds `navStack`.
 - When `Window.OnModalPopping` cancels, [`ModalNavigationManager.PopModalAsync`](https://github.com/dotnet/maui/blob/5e4acac29f253a7e969c2bf0f6479eb110783be2/src/Controls/src/Core/Platform/ModalNavigationManager/ModalNavigationManager.cs#L603-L616) returns `null` synchronously and the stack is unchanged, so the loop repeats.
 - With no page pushed under the modal, the [bounded `PopModalStackToPage` path](https://github.com/dotnet/maui/blob/5e4acac29f253a7e969c2bf0f6479eb110783be2/src/Controls/src/Core/Shell/ShellSection.cs#L938-L968) is used and does not loop.
-- Fix: stop the loop when a pop leaves `ModalStack` unchanged, and abandon the navigation as canceled, like `PopModalStackToPage`.
+- Fix: break out of the loop when a pop leaves `ModalStack` unchanged, and treat the navigation as canceled. The modal-only path, `PopModalStackToPage`, already stops after the starting number of modals.
